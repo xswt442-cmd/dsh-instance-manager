@@ -49,7 +49,7 @@ node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md do
 
 `paragraph-length` 是最容易被忽略的一条。中文技术文档最常见的人机感不是某个词写错，是整段不分段：协议怎么配、谁校验、失败返回什么、谁能看见，四件事挤在同一段，读者想确认一个条件得重读整段。命中就按「谁 / 做了什么 / 什么条件」切开，一段只留一个主题。bullet 列表和表格各自成段，不参与这条。
 
-`--rules` 看阈值和理由；高置信度的营销词、伪口语和工程黑话标为 `error`，默认就会退出 1；`--strict` 还会让 warning 退出 1；`--json` 给 CI 用。现有句长与分号阈值曾用 ligule、tasklutein、muxshift、DiggerTerm 四个仓的 README 校准；扩充词表时仍需检查这些真实样本的误报，不能把命中数当作质量指标。
+`--rules` 显示阈值和理由。出现 `error` 时检查器退出 1，`--strict` 将警告也视为失败。`--json` 输出供 CI 读取。调整阈值或词表时，用真实文档检查误报与漏报。
 
 英文文档也可以传入：句长只量中文句子，固定中文短语只在实际命中时报告。对代码块、行内代码和界面原文采用保留原则，必要时用单条规则的 `lint-ignore-next-line` 注释。
 

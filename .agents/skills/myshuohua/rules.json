@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "这里只放词和句子的量尺。哪个内容该进哪个文件，归 mydocs 的 lint-docs.mjs。阈值是拿 ligule、tasklutein、muxshift、DiggerTerm 四个仓库的 README 量出来的：好样本每千字 1.4~1.6 个分号，病样本 5.5~6.2。改之前先在这几个仓上跑一遍，看会不会误伤。",
+  "about": "检查中文词句。内容归属与文档结构由 mydocs 负责。修改阈值前，用清晰文本和问题样本检查误报与漏报。",
   "rules": [
     {
       "id": "semicolon-density",
@@ -46,8 +46,7 @@
       "minForms": 2,
       "minEach": 2,
       "terms": [
-        { "canonical": "Daemon", "variants": ["daemon"] },
-        { "canonical": "快速 CD", "variants": ["快速 cd"] }
+        { "canonical": "Daemon", "variants": ["daemon"] }
       ],
       "why": "同一个词两种写法，读者会当成两个东西。代码里的小写不算，已经遮掉了。"
     },
