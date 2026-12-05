@@ -15,9 +15,9 @@ Write a PR that a reviewer can understand without reconstructing the whole diff.
 
 ## Install and update
 
-This skill is maintained in the canonical engineering source repository and synced into downstream repositories at `.agents/skills/mypr/`. Everything under `repo/` mirrors into the repository root, so `repo/.github/PULL_REQUEST_TEMPLATE.md` is installed as `.github/PULL_REQUEST_TEMPLATE.md` — the template this skill reads travels with the skill.
+This skill is maintained in the canonical engineering source repository and synced into downstream repositories at `.agents/skills/mypr/`, together with `.github/PULL_REQUEST_TEMPLATE.md` (mirrored from `repo/`).
 
-In the canonical source repository, you can install or verify this skill individually with `node .github/engineering/skills/mypr/scripts/install.mjs --check|--apply <repository>`, or sync all skills and standards via `sync-engineering.mjs`. Never edit an installed copy in a downstream repository: change the canonical source and re-sync. Repository-specific rules belong in `AGENTS.md`, not inside `SKILL.md`.
+Never edit an installed copy in a downstream repository: change the canonical source and re-sync from the canonical repository. Repository-specific rules belong in `AGENTS.md`, not inside `SKILL.md`.
 
 ## One format source
 

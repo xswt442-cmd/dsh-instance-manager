@@ -5,7 +5,7 @@ description: "Use when drafting, editing or auditing Chinese prose in GitHub rep
 
 # GitHub 仓库里的中文
 
-仓库文档应当客观、准确、克制，让读者一次读懂。不要把聊天口语当成自然，也不要靠术语密度或官僚虚词显得专业。
+仓库文档应当客观、准确、克制，让读者一次读懂。不要把聊天口语当成自然，也不要靠术语密度显得专业。
 
 每句话应当写明主体、动作，以及必要的前提条件和结果。工作流程为：核对事实与术语 → 运行 lint 定位问题 → 逐句修改并通读全文 → 对照代码复核终稿并重跑 lint。
 
@@ -18,8 +18,6 @@ description: "Use when drafting, editing or auditing Chinese prose in GitHub rep
 ## 安装与更新
 
 本 Skill 由工程规范源仓库统一维护，并同步到各项目仓库的 `.agents/skills/myshuohua/` 目录。不要在下游仓库直接修改 `.agents/skills/myshuohua/` 中的副本，应修改源仓库后重新同步。
-
-在源仓库根目录可执行 `node .github/engineering/skills/myshuohua/scripts/install.mjs --check|--apply <repository>` 单独检查或安装本 Skill，或使用 `sync-engineering.mjs` 统一同步。
 
 ## 第一步：运行 lint
 
@@ -56,7 +54,7 @@ node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md do
 - **单字动词与半截术语**：例如「取不到播放列表」「跨流对轴」「首样本时间」，应补全为「无法读取播放列表」「跨流时间对齐」等完整表达。
 - **动宾搭配不当**：例如「承载能力」「打通链路」「兜住超时」，应改为具体的模块动作与结果。
 - **聊天口语与空话**：例如「这块」「顺手」「搞定」「先跑一下」，以及没有数字或条件支撑的「强大的」「完善的」「丝滑」。
-- **官僚虚词与模糊指代**：例如「予以」「加以」「据此」「相关处理」，缺对象或条件时回查代码补齐，无法核实则删除断言。
+- **模糊指代**：例如「相关处理」「相关逻辑」「各种情况」，缺对象或条件时回查代码补齐，无法核实则删除断言。
 
 ### 句式与段落问题
 
