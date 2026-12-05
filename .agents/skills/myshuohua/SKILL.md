@@ -17,16 +17,9 @@ description: "Use when drafting, editing or auditing Chinese prose in GitHub rep
 
 ## 安装与更新
 
-本 Skill 的源文件位于 `.github/engineering/skills/myshuohua/`，Agent 读取 `.agents/skills/myshuohua/` 中的副本：
+本 Skill 由工程规范源仓库统一维护，并同步到各项目仓库的 `.agents/skills/myshuohua/` 目录。不要在下游仓库直接修改 `.agents/skills/myshuohua/` 中的副本，应修改源仓库后重新同步。
 
-```sh
-node .github/engineering/skills/myshuohua/scripts/install.mjs --check .
-node .github/engineering/skills/myshuohua/scripts/install.mjs --apply .
-```
-
-`--check` 列出不一致的文件并以非零状态退出。`--apply` 写入副本，目标路径存在本地改动时直接拒绝覆盖。`--source` 打印副本来源的提交与日期。
-
-不要直接修改 `.agents/skills/myshuohua/` 中的副本，应修改源文件后重新执行 `--apply`。
+在源仓库根目录可执行 `node .github/engineering/skills/myshuohua/scripts/install.mjs --check|--apply <repository>` 单独检查或安装本 Skill，或使用 `sync-engineering.mjs` 统一同步。
 
 ## 第一步：运行 lint
 

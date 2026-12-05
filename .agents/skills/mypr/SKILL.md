@@ -15,16 +15,9 @@ Write a PR that a reviewer can understand without reconstructing the whole diff.
 
 ## Install and update
 
-This skill ships its own installer. The source lives at `.github/engineering/skills/mypr/`, and agents load the copy at `.agents/skills/mypr/`.
+This skill is maintained in the canonical engineering source repository and synced into downstream repositories at `.agents/skills/mypr/`. Everything under `repo/` mirrors into the repository root, so `repo/.github/PULL_REQUEST_TEMPLATE.md` is installed as `.github/PULL_REQUEST_TEMPLATE.md` — the template this skill reads travels with the skill.
 
-```sh
-node .github/engineering/skills/mypr/scripts/install.mjs --check .
-node .github/engineering/skills/mypr/scripts/install.mjs --apply .
-```
-
-`--check` lists files that differ and exits non-zero; `--apply` writes them and refuses to overwrite any path that has local modifications. Everything under `repo/` mirrors into the repository root, so `repo/.github/PULL_REQUEST_TEMPLATE.md` is installed as `.github/PULL_REQUEST_TEMPLATE.md` — the template this skill reads travels with the skill. `--source` prints the commit and date the copy came from.
-
-Never edit an installed copy: change the source and re-apply. Repository-specific rules belong in `AGENTS.md`, not inside `SKILL.md`.
+In the canonical source repository, you can install or verify this skill individually with `node .github/engineering/skills/mypr/scripts/install.mjs --check|--apply <repository>`, or sync all skills and standards via `sync-engineering.mjs`. Never edit an installed copy in a downstream repository: change the canonical source and re-sync. Repository-specific rules belong in `AGENTS.md`, not inside `SKILL.md`.
 
 ## One format source
 
