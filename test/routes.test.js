@@ -590,7 +590,7 @@ const server = http.createServer((req, res) => {
   const asked = /^\\/\\?token=([^&]+)$/.exec(url)
   if (asked) {
     if (asked[1] === token) {
-      res.writeHead(303, { location: '/', 'set-cookie': 'dsh-auth-stub=1' })
+      res.writeHead(303, { location: '/', 'set-cookie': 'dsh-auth-stub=1; Path=/; HttpOnly; SameSite=Strict' })
       res.end()
     } else {
       res.writeHead(401, { 'content-type': 'text/plain' })
@@ -985,7 +985,7 @@ test('action=start falls back to the dsh on PATH when there is no session tool',
         port: 3600
       })
       assert.equal(r.status, 200)
-      assert.equal(r.json.ok, true)
+      assert.equal(r.json.ok, true, r.json.code + ' ' + r.json.reason)
       assert.equal(r.json.port, port)
       assert.equal(r.json.bin, path.join(dir, 'dsh'))
       assert.equal(r.json.session, undefined, '没有会话工具时仍是直接派生')
