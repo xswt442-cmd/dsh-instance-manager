@@ -3,6 +3,21 @@
 Release notes are generated from the matching version section; newest first.
 For Chinese, see [CHANGELOG.md](CHANGELOG.md).
 
+## 0.14.0 - 2026-12-27
+
+### Added
+
+- Instance rows, the drawer and the agent tools show the DSH host, manager and launch CLI versions, with hints for manager skew, DSH host skew, and the desktop-host/launch-CLI difference.
+- Starts and restarts report the launch announcement, auth handoff result, failure stage and exit code; the panel localizes its message from those stable fields, and no reply carries a token or full entry URL.
+
+### Changed
+
+- The minimum supported DSH is now `>=0.3.0-rc.1`, with CI covering `0.3.0-rc.1` and `0.3.0-rc.5`; browser admission uses `connection.admit`, only the private loopback probe actions declare anonymous route auth, and the fleet link keeps verifying its own bearer.
+
+### Maintenance
+
+- Synced all shared fragments from `dsh-mini-utility-dock` 0.8.2 and pinned that version.
+
 ## 0.13.1 - 2026-11-14
 
 ### Fixed

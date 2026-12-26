@@ -6,7 +6,7 @@
 [![DSH](https://img.shields.io/static/v1?label=DSH&message=plugin&color=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
 [![npm](https://img.shields.io/npm/v/dsh-instance-manager?label=npm&color=4d6bfe)](https://www.npmjs.com/package/dsh-instance-manager)
 [![release](https://img.shields.io/github/v/release/xswt442-cmd/dsh-instance-manager?label=release&color=16a3a3)](https://github.com/xswt442-cmd/dsh-instance-manager/releases)
-[![DSH](https://img.shields.io/static/v1?label=DSH&message=%3E%3D0.2.0-rc.1&color=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/static/v1?label=DSH&message=%3E%3D0.3.0-rc.1&color=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
 [![node](https://img.shields.io/static/v1?label=node&message=%3E%3D20&color=339933&logo=node.js&logoColor=white)](https://nodejs.org)
 [![downloads](https://img.shields.io/npm/d18m/dsh-instance-manager?label=downloads&logo=npm&color=cb3837)](https://www.npmjs.com/package/dsh-instance-manager)
 [![license](https://img.shields.io/badge/license-MIT-22c55e.svg)](./LICENSE)
@@ -17,12 +17,13 @@ DSH Web 的实例管理器。它为本机可见的每个 dsh web 实例显示一
 
 ## 功能
 
-- 每个实例一行：端口、PID、运行时长、会话数、常驻内存与版本，当前实例排第一行，其余按端口升序。
+- 每个实例一行：端口、PID、运行时长、会话数、常驻内存与三类版本（DSH 宿主、管理器、启动 CLI），当前实例排第一行，其余按端口升序。管理器、DSH 宿主或桌面宿主/启动 CLI 版本不一致时，行上显示对应差异徽标。
 - 启动新实例：端口留空时取起始端口段内第一个空闲端口，指定端口已被占用时报错，不改用其他端口。检测到 tmux 或 screen 时，启动在持久化会话内执行 `dsh web`，实例不随面板宿主退出。
 - 打开实例：点击某行的 `:端口` 进入该实例界面，启动 token 由宿主即时换取，不进入面板状态与链接。
 - 停止实例：单个、当前或全部本地实例，远程行只读，也不参与 stop-all。
 - 原地重启：在其他本地实例上仍在**同一端口**重启，无需手动 stop + start 两步。
 - 当前实例重启：检测到 tmux 或 screen 时在新端口启动替代实例，就绪后带 token 跳转，旧实例随后退出。
+- 启动与重启诊断：回报启动公告与认证交接结果，以及退出码和失败阶段；日志公告缺失或无效、303 交接失败都有稳定分类，应答不含 token 或完整入口 URL。
 - 每个实例的只读视图：stdout/stderr 日志、会话概要（时间、折叠标题或短 id、工作目录、子代理标记、预设、委派深度、事件数），该实例正在运行的内容，以及诊断记录（崩溃黑匣子、自退出记录、写操作追踪）。
 - 远程实例：配置 peer 后可查看远程实例及其日志与会话。
 - Agent 工具：`instance_list`、`instance_start`、`instance_stop`、`instance_restart`、`instance_logs`、`instance_sessions`。
@@ -110,7 +111,12 @@ $env:DSHIM_FLEET_TOKEN_REF = 'DSHIM_FLEET_TOKEN'       # 存放 token 的环境�
 心跳文件 `<home>/run/instances/<port>.json` 记录本插件的实例身份。`action=self` 应答与 agent 工具的行带其中的 `pid`、`port`、`runtime` 等字段。
 
 - `runtime`：`desktop` 表示桌面应用自己的宿主进程，任何停止操作都跳过它，`node` 表示普通 web 实例。判据是宿主被要求运行的入口脚本，因此环境变量（`ELECTRON_RUN_AS_NODE`）只作为诊断字段：桌面端启动的 web 实例同样带该变量。
-- `launcher`：启动该实例的宿主类型，`desktop` 或 `web`，`parentPid`：发起启动的宿主 pid。两者由打过补丁的宿主注入，无法获取时为 `null`，只写进心跳文件，不出现在 `action=self` 应答、agent 工具行与面板里。
+- `managerVersion`：管理该实例的 `dsh-instance-manager` 版本。旧版实例只回报 `version` 时，读取方以 `version` 作为管理器版本。
+- `hostVersion`：正在运行的 DSH 宿主版本，优先读 `pluginPackages` 的 `@deepseek-ai/dsh-app-boot` 或 `@deepseek-ai/dsh`，仅在入口脚本确为 `bin.js` 时回退读取其版本；无法可靠确定时省略。
+- `launcherVersion` 与 `launcherKind`：实际启动该实例的 CLI 或 `bin.js` 版本与类型（`cli` 或 `node-bin`）。
+- `launcher`：启动该实例的宿主类型，`desktop` 或 `web`，`parentPid`：发起启动的宿主 pid。两者由打过补丁的宿主注入，无法获取时为 `null`，随 `action=self`、实例列表、agent 工具行与面板抽屉一同上报。
+- `startupCli`：`action=list` 顶层给出的当前启动器信息（路径、类型与版本），面板据此提示桌面宿主与新建实例将使用的 CLI 版本差异。
+- 三类差异提示分别针对管理器混版、DSH 宿主混版，以及当前实例在桌面宿主下运行时桌面宿主与 `startupCli` 的版本差异。
 - 本插件回报的行若不带 `runtime`，按 `node` 处理，只能靠端口探测发现的行不带该字段。
 - `name` 是列表进程自己的可执行文件名，同一份列表里每行相同，不是被列实例的身份，实例身份由 `runtime`、`pid` 与 `version` 区分。
 
@@ -125,7 +131,7 @@ $env:DSHIM_FLEET_TOKEN_REF = 'DSHIM_FLEET_TOKEN'       # 存放 token 的环境�
 - 事件流与所有 JSON 应答携带 `cache-control: no-store`。
 - 意外失败的 500 仅返回固定 `code`，异常原文只写入宿主日志。
 - Fleet token 没有操作级权限划分，持有者可启动或停止本机实例并读取会话信息，应仅授予可信设备。
-- 宿主挂载了 Connection 时，浏览器 API 与事件流复用其签名 cookie，准入由 Connection 的 Host/Origin 校验与 cookie 判定，插件自带守卫不参与。
+- 宿主挂载了 Connection 时，浏览器 API 与事件流复用其签名 cookie，准入由 Connection 的 Host/Origin 校验与 cookie 判定，插件自带守卫不参与。DSH 0.3 的 `webServer.register` 默认要求认证，只有原本依赖严格回环守卫的私有探测动作（`self`、`probe-sessions`、`stop-self`、`diagnostics`）声明 `auth: 'anonymous'`，其余动作仍要求 Connection 认证；fleet 链路在自身处理器内校验 bearer。
 - 内部实例确认与转发只走严格 loopback 探测，SSE 仅向本机开放。
 - 每个被接受的写操作在 `<home>/launcher/logs/dshim-requests.log` 记录一行：对端地址、准入路径、请求携带的 `Host`/`Origin`/`Referer`/`User-Agent`、目标端口与结果。
 - `dshim-selfexit.log` 只记录触发者，Cookie 与 Authorization 既不读取也不写入。
@@ -157,7 +163,9 @@ $env:DSHIM_FLEET_TOKEN_REF = 'DSHIM_FLEET_TOKEN'       # 存放 token 的环境�
 实例行的「重启」按钮与 agent 工具 `instance_restart` 重启本地实例。目标不是当前实例时，步骤固定为：转发停止（目标经自己的 `appExit` 优雅退出，会话落盘）→ 轮询等待端口真正空出来 → 在该端口启动 → 等它应答 `action=self`。
 
 - **当前实例走交接。** 检测到 tmux 或 screen 时，在该会话里用起始端口段内的空闲端口启动替代实例，它应答 `action=self` 后，面板把它带启动 token 的绝对 URL 交给浏览器跳转，旧进程随后退出。
-- **交接前先确认 token 可用。** token 只取替代实例这次启动写下的那一行，且交付前先用一次回环请求确认它能换到 cookie，主机名沿用浏览器访问面板时用的那个，而替代实例就绪前旧实例一直服务面板，因此没有端口空窗。
+- **交接前先确认 token 可用。** token 只取替代实例这次启动写下的那一行；交付前用一次回环请求确认它返回 303、重定向到干净的 `/`，并设置带 `Path=/`、`HttpOnly`、`SameSite=Strict` 的 `dsh-auth-*` cookie。主机名沿用浏览器访问面板时用的那个，而替代实例就绪前旧实例一直服务面板，因此没有端口空窗。
+- **启动公告与认证交接都会回报。** 启动与重启在实例应答 `action=self` 后继续检查本次日志中的启动公告（本端口、单一 token 的 `dsh web: http://127.0.0.1:<port>/?token=...`）；面板路径还会验证上述 303 交接。结果以 `announcement`（`ok` / `missing` / `invalid`）与 `auth`（`verified` / `rejected` / `unexpected` / `unreachable` / `timeout` / `unavailable` / `not_requested`）上报，不含 token 或完整 URL。
+- 启动失败时，`reason` 标明失败阶段（如 `log_setup_failed`、`spawn_failed`、`session_exited`），子进程在确认窗口内退出时同时上报 `exitCode`；面板按这些稳定字段本地化提示。
 - 面板发起的启动与重启优先在 tmux（其次 screen）里执行 `dsh web`，实例因此不随面板宿主退出，没有这两种工具时回退到直接派生。
 - 启动器优先取 `PATH` 上的 `dsh`（仅 POSIX，Windows 上那是无法 spawn 的无扩展名 sh shim，改用 profile 内的 dsh 入口经 node 启动），其次 profile 内的 dsh 入口，两者都没有才返回 `no_dsh_bin`。
 - 其他实例的原地重启仍在原端口进行：stop 与 start 之间端口是空的，被别的进程抢到即返回 `port_in_use`，端口 15 秒内未释放返回 `port_still_in_use`。两种情况都不会改用其他端口。

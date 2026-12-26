@@ -292,6 +292,45 @@ test('the status row shows every field in both its text and its tooltip', async 
   assert.match(rule, /white-space:normal/, 'the status line wraps when the row is narrow')
 })
 
+test('the row renders host, manager and launch CLI versions and their skew badges', async () => {
+  const { panel } = panelWithFetch({
+    list: {
+      ok: true,
+      selfVersion: '0.14.0',
+      selfManagerVersion: '0.14.0',
+      selfHostVersion: '0.3.0-rc.5',
+      selfLauncherVersion: '0.3.0-rc.5',
+      startupCli: { kind: 'node-bin', path: '/opt/dsh/lib/bin.js', version: '0.3.0-rc.5' },
+      items: [
+        {
+          port: 3080, managed: true, current: true, ui: true, rowKey: 'local:3080',
+          pid: 1, startedAt: 0, version: '0.14.0', managerVersion: '0.14.0',
+          hostVersion: '0.3.0-rc.5', launcherVersion: '0.3.0-rc.5',
+          launcherKind: 'node-bin', launcher: 'web', runtime: 'node'
+        },
+        {
+          port: 3081, managed: true, current: false, ui: true, rowKey: 'local:3081',
+          pid: 2, startedAt: 0, version: '0.13.1', managerVersion: '0.13.1',
+          hostVersion: '0.3.0-rc.4', launcherVersion: '0.3.0-rc.4',
+          launcherKind: 'cli', launcher: 'desktop', runtime: 'desktop'
+        }
+      ]
+    }
+  })
+  await panel.flush()
+  const tree = panel.renderTree()
+  const lines = findAll(tree, (n) => n.props.className === 'dshim-line2')
+  assert.equal(lines.length, 2)
+  assert.match(textOf(lines[0]), /DSH v0\.3\.0-rc\.5 · mgr v0\.14\.0 · cli v0\.3\.0-rc\.5/)
+  assert.match(textOf(lines[1]), /DSH v0\.3\.0-rc\.4 · mgr v0\.13\.1 · cli v0\.3\.0-rc\.4/)
+  const managerSkew = findAll(tree, (n) => n.props.className === 'dshim-badge dshim-badge-old')
+  assert.equal(managerSkew.length, 1)
+  assert.match(managerSkew[0].props.title, /manager v0\.13\.1.*panel runs v0\.14\.0/)
+  const hostSkew = findAll(tree, (n) => n.props.className === 'dshim-badge dshim-badge-host')
+  assert.equal(hostSkew.length, 1)
+  assert.match(hostSkew[0].props.title, /DSH v0\.3\.0-rc\.4.*v0\.3\.0-rc\.5/)
+})
+
 test('the panel closes on Escape', async () => {
   const { panel, docListeners } = panelWithFetch()
   await panel.flush()

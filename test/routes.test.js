@@ -78,7 +78,7 @@ const mount = ({ upgradeSupport = true, connection, config, port, tools, hostHom
       return () => { listeners.get(event).delete(fn) }
     },
     inject: (names, fn) => {
-      if (!connection || !names.includes('connection')) return
+      if (!connection || !names.includes('connection') || !names.includes('connection.authentication')) return
       fn({
         connection,
         on: (event, cb) => {
@@ -155,10 +155,50 @@ test('host registers the JSON api and the SSE stream, and nothing else', () => {
   }
 })
 
+// DSH 0.3 的 webServer.register 默认 auth:'required'，会在处理器之前拒绝没有
+// cookie 的请求。原本依赖严格回环守卫的私有探测动作必须显式声明 anonymous，
+// 其余动作继续要求 Connection 认证；处理器里的守卫仍是最终边界。
+test('only the private loopback probe actions declare anonymous route auth', () => {
+  const { routes, dispose } = mount()
+  try {
+    const api = routes.find((r) => r.path === API_PATH)
+    assert.equal(typeof api.auth, 'function', 'API route declares an auth selector')
+    for (const action of ['self', 'probe-sessions', 'stop-self', 'diagnostics']) {
+      assert.equal(
+        api.auth({ url: new URL('http://127.0.0.1:3080' + API_PATH + '?action=' + action) }),
+        'anonymous',
+        action + ' must reach its loopback guard without a browser cookie'
+      )
+    }
+    for (const action of ['list', 'sessions', 'logs', 'start', 'stop', 'stop-all', 'open', 'open-url', 'unknown']) {
+      assert.equal(
+        api.auth({ url: new URL('http://127.0.0.1:3080' + API_PATH + '?action=' + action) }),
+        'required',
+        action + ' must stay behind Connection authentication'
+      )
+    }
+    assert.equal(api.auth({ url: new URL('http://127.0.0.1:3080' + API_PATH) }), 'required',
+      'the default action (list) stays required')
+  } finally {
+    dispose()
+  }
+})
+
+test('the fleet link upgrade declares anonymous auth because it verifies its own bearer', () => {
+  const { upgrades, dispose } = mount()
+  try {
+    const link = upgrades.find((r) => r.path === LINK_PATH)
+    assert.ok(link)
+    assert.equal(link.auth, 'anonymous')
+  } finally {
+    dispose()
+  }
+})
+
 test('RC1 Connection rejection is final for browser API actions', async () => {
   const calls = []
   const result = await callMountedRoute({
-    connection: { requestRejection: (req) => { calls.push(req.url); return 401 } }
+    connection: { admit: (request) => { calls.push(request.url); return { rejection: 401 } } }
   })
   assert.equal(result.status, 401)
   assert.equal(result.json.code, 'unauthorized')
@@ -167,7 +207,7 @@ test('RC1 Connection rejection is final for browser API actions', async () => {
 
 test('private sibling probes bypass Connection but browser sessions do not', async () => {
   let calls = 0
-  const connection = { requestRejection: () => { calls += 1; return 401 } }
+  const connection = { admit: () => { calls += 1; return { rejection: 401 } } }
   const probe = await callMountedRoute({ connection, query: 'action=probe-sessions' })
   assert.equal(probe.status, 200)
   assert.equal(probe.json.ok, true)
@@ -179,7 +219,7 @@ test('private sibling probes bypass Connection but browser sessions do not', asy
 
 test('RC1 Connection acceptance authorizes the SSE stream', async () => {
   const result = await callMountedRoute({
-    connection: { requestRejection: () => undefined },
+    connection: { admit: () => ({ peer: { signal: new AbortController().signal } }) },
     path: EVENTS_PATH,
     query: ''
   })
@@ -969,6 +1009,57 @@ test('action=list advertises the session tool panel launches will use', async ()
   })
 })
 
+test('action=list carries the three versions on managed rows', async () => {
+  await withTempHome(async () => {
+    const r = await withFakeTarget({
+      self: (port) => ({
+        ok: true, pid: 4242, port, startedAt: 1, sessions: 2, rss: 1024,
+        version: '0.14.0', managerVersion: '0.14.0', hostVersion: '0.3.0-rc.4',
+        launcherVersion: '0.3.0-rc.4', launcherKind: 'node-bin', launcher: 'web',
+        parentPid: 77, runtime: 'node'
+      })
+    }, ({ port }) => callApiFull({
+      query: 'action=list',
+      remoteAddress: '127.0.0.1',
+      config: { startup: { portRange: String(port) } },
+      port: 3600
+    }))
+    assert.equal(r.status, 200)
+    const row = r.json.items.find((it) => it.port !== 3600)
+    assert.ok(row, 'the fake target is listed')
+    assert.equal(row.managed, true)
+    assert.equal(row.current, false)
+    assert.equal(row.managerVersion, '0.14.0')
+    assert.equal(row.hostVersion, '0.3.0-rc.4')
+    assert.equal(row.launcherVersion, '0.3.0-rc.4')
+    assert.equal(row.launcherKind, 'node-bin')
+    assert.equal(row.launcher, 'web')
+    assert.equal(row.parentPid, 77)
+    assert.equal(r.json.selfVersion, '0.14.0')
+    assert.equal(r.json.selfManagerVersion, '0.14.0')
+    assert.ok('selfHostVersion' in r.json)
+    assert.ok('selfLauncherVersion' in r.json)
+    assert.ok('startupCli' in r.json)
+  })
+})
+
+test('action=self reports manager, host and launcher versions for loopback probes', async () => {
+  const saved = process.env.DSHIM_LAUNCHER_VERSION
+  process.env.DSHIM_LAUNCHER_VERSION = '0.3.0-rc.4'
+  try {
+    const r = await callApi('action=self')
+    assert.equal(r.status, 200)
+    assert.equal(r.json.pid, process.pid)
+    assert.equal(r.json.version, '0.14.0')
+    assert.equal(r.json.managerVersion, '0.14.0')
+    assert.ok('hostVersion' in r.json)
+    assert.equal(r.json.launcherVersion, '0.3.0-rc.4')
+  } finally {
+    if (saved === undefined) delete process.env.DSHIM_LAUNCHER_VERSION
+    else process.env.DSHIM_LAUNCHER_VERSION = saved
+  }
+})
+
 test('action=restart refuses a desktop target without forwarding anything', async () => {
   const r = await withFakeTarget({ self: (port) => ({ ok: true, pid: 4242, port, runtime: 'desktop' }) }, async ({ port, seen }) => {
     const out = await callApi('action=restart&port=' + port, 'POST')
@@ -1226,7 +1317,7 @@ test('action=diagnostics refuses every remote caller, bearer included', async ()
       query: 'action=diagnostics&port=3080&pid=41',
       host: 'lab.internal:3080',
       remoteAddress: '192.0.2.50',
-      connection: { requestRejection: () => undefined }
+      connection: { admit: () => ({ peer: { signal: new AbortController().signal } }) }
     })
     assert.equal(lan.status, 403, 'trusted-LAN 浏览器的 Connection cookie 也不打开诊断面')
     assert.equal(lan.json.code, 'loopback_only')
@@ -1629,10 +1720,11 @@ test('an RC1 trusted-host browser uses Connection without becoming a fleet peer'
     host: 'lab.internal:3080',
     remoteAddress: '192.0.2.50',
     connection: {
-      requestRejection(req) {
+      admit(request) {
         checked += 1
-        assert.equal(req.headers.host, 'lab.internal:3080')
-        return undefined
+        assert.equal(request.headers.host, 'lab.internal:3080')
+        assert.equal(request.transport, 'http')
+        return { peer: { signal: new AbortController().signal } }
       }
     }
   })

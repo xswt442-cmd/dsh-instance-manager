@@ -86,6 +86,39 @@ test('instance_list renders a friendly empty fleet', async () => {
   assert.match(def.output.render({}, v)[0].text, /no dsh instances/)
 })
 
+test('instance_list carries the three versions and launcher identity, and prunes unknown shapes', async () => {
+  const { api } = makeApi({
+    listInstances: async () => ({
+      currentPort: 3080,
+      items: [{
+        port: 3080, pid: 111, managed: true, current: true, url: 'http://127.0.0.1:3080/',
+        version: '0.14.0', managerVersion: '0.14.0', hostVersion: '0.3.0-rc.4',
+        launcherVersion: '0.3.0-rc.4', launcherKind: 'cli', launcher: 'desktop',
+        parentPid: 900, runtime: 'desktop', sessions: 2
+      }, {
+        port: 3081, managed: true, current: false, url: 'http://127.0.0.1:3081/',
+        managerVersion: 42, hostVersion: '', launcherVersion: null,
+        launcherKind: 'bogus', launcher: 'other', parentPid: 0, runtime: 'unknown'
+      }]
+    })
+  })
+  const def = buildAgentTools(identity, api).find((d) => d.name === 'instance_list')
+  const v = await def.execute({})
+  assert.deepEqual(v.instances[0], {
+    port: 3080, managed: true, current: true, url: 'http://127.0.0.1:3080/',
+    pid: 111, version: '0.14.0', managerVersion: '0.14.0', hostVersion: '0.3.0-rc.4',
+    launcherVersion: '0.3.0-rc.4', launcherKind: 'cli', launcher: 'desktop',
+    parentPid: 900, runtime: 'desktop', sessions: 2
+  })
+  assert.deepEqual(v.instances[1], {
+    port: 3081, managed: true, current: false, url: 'http://127.0.0.1:3081/'
+  })
+  const rendered = def.output.render({}, v)[0].text
+  assert.match(rendered, /dsh v0\.3\.0-rc\.4 \| mgr v0\.14\.0 \| cli v0\.3\.0-rc\.4 \| desktop/)
+  const rowDeclared = def.output.schema.properties.instances.items.properties
+  assert.deepEqual(Object.keys(v.instances[0]).filter((k) => !(k in rowDeclared)), [])
+})
+
 test('instance_start delegates to the shared launch flow', async () => {
   let started = 0
   const { api } = makeApi({ start: async () => { started++; return { ok: true, port: 3099, pid: 222 } } })
@@ -165,12 +198,61 @@ test('instance_restart drops the same launch-internal fields', async () => {
   const { api } = makeApi({
     restart: async (port) => ({
       ok: true, restarted: true, port, pid: 333,
-      bin: '/opt/dsh/lib/bin.js', binVersion: '0.2.2-rc.1', logSince: 42
+      bin: '/opt/dsh/lib/bin.js', binVersion: '0.3.0-rc.4', launcherKind: 'node-bin',
+      launcherVersion: '0.3.0-rc.4', logSince: 42, session: { tool: 'tmux', name: 'dsh-3099' }
     })
   })
   const def = byName(buildAgentTools(identity, api)).instance_restart
   const v = await def.execute({ port: 3099 })
-  assert.deepEqual(v, { ok: true, restarted: true, port: 3099, pid: 333 })
+  assert.deepEqual(v, {
+    ok: true, restarted: true, port: 3099, pid: 333,
+    bin: '/opt/dsh/lib/bin.js', binVersion: '0.3.0-rc.4',
+    launcherKind: 'node-bin', launcherVersion: '0.3.0-rc.4'
+  })
+  assertDeclaredOnly(def, v)
+})
+
+test('launch tools project startup announcements, auth handoff, and failure diagnostics', async () => {
+  const { api } = makeApi({
+    start: async () => ({
+      ok: true, port: 3099, pid: 222,
+      startup: { announcement: 'ok', auth: 'verified', authStatus: 303, token: 'secret' }
+    }),
+    restart: async (port) => ({
+      ok: false, code: 'start_failed', reason: 'session_exited', port, exitCode: 9,
+      startup: { announcement: 'missing', auth: 'not_requested' },
+      error: 'session exited'
+    })
+  })
+  const tools = byName(buildAgentTools(identity, api))
+  const started = await tools.instance_start.execute({})
+  assert.deepEqual(started, {
+    ok: true, port: 3099, pid: 222,
+    startup: { announcement: 'ok', auth: 'verified', authStatus: 303 }
+  })
+  assertDeclaredOnly(tools.instance_start, started)
+  assert.match(tools.instance_start.output.render({}, started)[0].text, /\[ok\/verified\]/)
+
+  const failed = await tools.instance_restart.execute({ port: 3099 })
+  assert.deepEqual(failed, {
+    ok: false, port: 3099, reason: 'session_exited', exitCode: 9,
+    startup: { announcement: 'missing', auth: 'not_requested' },
+    code: 'start_failed', error: 'session exited'
+  })
+  assertDeclaredOnly(tools.instance_restart, failed)
+  assert.match(tools.instance_restart.output.render({}, failed)[0].text, /session exited/)
+})
+
+test('launch tools drop malformed startup diagnostics instead of failing output validation', async () => {
+  const { api } = makeApi({
+    start: async () => ({
+      ok: true, port: 3099, pid: 222,
+      startup: { announcement: 'bogus', auth: 'verified', authStatus: '303' }
+    })
+  })
+  const def = byName(buildAgentTools(identity, api)).instance_start
+  const v = await def.execute({})
+  assert.deepEqual(v, { ok: true, port: 3099, pid: 222 })
   assertDeclaredOnly(def, v)
 })
 

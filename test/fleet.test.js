@@ -67,6 +67,7 @@ test('query responder answers fleet with local rows only', async () => {
   const { answer } = makeResponder()
   const r = await answer({ kind: 'fleet' })
   assert.equal(r.ok, true)
+  assert.equal(r.version, '9.9.9', 'fleet replies carry the answering manager version')
   assert.equal(r.currentPort, 3080)
   assert.deepEqual(r.items.map((i) => i.port), [3080], '远端行绝不能回传给对端')
 })

@@ -43,10 +43,18 @@ import {
   isElectronNode,
   LAUNCHER_ENV,
   PARENT_PID_ENV,
+  LAUNCHER_VERSION_ENV,
+  LAUNCHER_KIND_ENV,
   launcherOf,
   parentPidOf,
+  launcherVersionOf,
+  launcherKindOf,
   buildSpawnEnv,
-  dshBinVersion
+  dshBinVersion,
+  normalizeVersion,
+  resolveHostVersion,
+  parseLaunchAnnouncement,
+  isValidAuthHandoff
 } from '../lib/shared.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -139,6 +147,108 @@ test('buildSpawnEnv forces ELECTRON_RUN_AS_NODE on the desktop and keeps inherit
   assert.equal(plain.ELECTRON_RUN_AS_NODE, undefined)
   assert.equal(plain[LAUNCHER_ENV], 'web')
   assert.equal(plain[PARENT_PID_ENV], undefined)
+})
+
+test('buildSpawnEnv carries the selected launcher version and kind', () => {
+  const env = buildSpawnEnv({ PATH: '/bin' }, {
+    runtime: 'node',
+    parentPid: 42,
+    launcherVersion: '0.3.0-rc.4',
+    launcherKind: 'cli'
+  })
+  assert.equal(env[LAUNCHER_VERSION_ENV], '0.3.0-rc.4')
+  assert.equal(env[LAUNCHER_KIND_ENV], 'cli')
+  assert.equal(launcherVersionOf(env), '0.3.0-rc.4')
+  assert.equal(launcherKindOf(env), 'cli')
+  const invalid = buildSpawnEnv({}, { launcherVersion: '  ', launcherKind: 'shell' })
+  assert.equal(invalid[LAUNCHER_VERSION_ENV], undefined)
+  assert.equal(invalid[LAUNCHER_KIND_ENV], undefined)
+})
+
+test('normalizeVersion accepts package versions and rejects blank or unsafe text', () => {
+  assert.equal(normalizeVersion(' 0.3.0-rc.5 '), '0.3.0-rc.5')
+  assert.equal(normalizeVersion('0.14.0+build.1'), '0.14.0+build.1')
+  for (const bad of ['', ' ', 'v0.3.0', '0.3.0\n0.4.0', '0.3.0/../../x', 42, null]) {
+    assert.equal(normalizeVersion(bad), null, JSON.stringify(bad))
+  }
+})
+
+test('resolveHostVersion uses PluginPackages first and only trusts a bin.js fallback', () => {
+  const calls = []
+  const ctx = {
+    get(name) {
+      calls.push(name)
+      if (name !== 'pluginPackages') return undefined
+      return {
+        packageOf(name) {
+          if (name === '@deepseek-ai/dsh-app-boot') return { version: '0.3.0-rc.5' }
+          return undefined
+        }
+      }
+    }
+  }
+  assert.equal(resolveHostVersion({ ctx, parentUrl: 'file:///plugin/lib/index.js' }), '0.3.0-rc.5')
+  assert.deepEqual(calls, ['pluginPackages'])
+
+  const bin = path.join('/opt', 'dsh', 'lib', 'bin.js')
+  assert.equal(resolveHostVersion({
+    argv1: bin,
+    exists: (file) => file === bin,
+    readFile: () => JSON.stringify({ version: '0.3.0-rc.4' })
+  }), '0.3.0-rc.4')
+  // 桌面宿主从 app.asar 的 desktop-host 入口运行：profile 中的 CLI 版本不是它的版本。
+  assert.equal(resolveHostVersion({
+    argv1: '/opt/DSH/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js',
+    exists: () => true,
+    readFile: () => JSON.stringify({ version: '0.3.0-rc.4' })
+  }), null)
+})
+
+test('parseLaunchAnnouncement reads the last DSH 0.3 startup URL for the target port', () => {
+  assert.deepEqual(parseLaunchAnnouncement([
+    'booting',
+    'dsh web: http://127.0.0.1:3080/?token=old',
+    'dsh web: http://127.0.0.1:3080/?token=current'
+  ], 3080), { ok: true, token: 'current' })
+  assert.deepEqual(parseLaunchAnnouncement(['dsh web: http://[::1]:3080/?token=v6'], 3080),
+    { ok: true, token: 'v6' })
+  assert.deepEqual(parseLaunchAnnouncement(['dsh web: http://127.0.0.1:3081/?token=x'], 3080),
+    { ok: false, code: 'invalid' })
+  assert.deepEqual(parseLaunchAnnouncement(['dsh web: https://evil.example:3080/?token=x'], 3080),
+    { ok: false, code: 'invalid' })
+  assert.deepEqual(parseLaunchAnnouncement(['dsh web: http://127.0.0.1:3080/'], 3080),
+    { ok: false, code: 'invalid' })
+  assert.deepEqual(parseLaunchAnnouncement(['no announcement'], 3080), { ok: false, code: 'missing' })
+})
+
+test('isValidAuthHandoff requires a 303 redirect and a real dsh-auth cookie', () => {
+  const good = {
+    statusCode: 303,
+    headers: {
+      location: './',
+      'set-cookie': 'dsh-auth-abc=value; Path=/; HttpOnly; SameSite=Strict'
+    }
+  }
+  assert.equal(isValidAuthHandoff(good), true)
+  assert.equal(isValidAuthHandoff({
+    statusCode: 303,
+    headers: {
+      location: '/',
+      'set-cookie': [
+        'other=1; Path=/',
+        'dsh-auth-xyz=value; Path=/; HttpOnly; SameSite=Strict'
+      ]
+    }
+  }), true)
+  for (const bad of [
+    { ...good, statusCode: 200 },
+    { statusCode: 303, headers: { location: '/elsewhere', 'set-cookie': good.headers['set-cookie'] } },
+    { statusCode: 303, headers: { location: './', 'set-cookie': 'dsh-auth-abc=; Path=/; HttpOnly; SameSite=Strict' } },
+    { statusCode: 303, headers: { location: './', 'set-cookie': 'other=value; Path=/; HttpOnly; SameSite=Strict' } },
+    { statusCode: 303, headers: { location: './', 'set-cookie': 'dsh-auth-abc=value; Path=/; SameSite=Strict' } }
+  ]) {
+    assert.equal(isValidAuthHandoff(bad), false, JSON.stringify(bad))
+  }
 })
 
 test('dshBinVersion reads the package beside the launcher and degrades to null', () => {

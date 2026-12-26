@@ -131,7 +131,7 @@ test('an injected sink reaches every 503 path, and the body handed out is a copy
   assert.deepEqual(written[0].body, { ...CONNECTION_UNAVAILABLE })
   // 授权器把同一个接收器传给两条 503 路径，自行组合应答的路由也无法丢掉共享措辞。
   const thrown = createBrowserAuthorizer({
-    getConnection: () => ({ requestRejection: () => { throw new Error('disposed') } }),
+    getConnection: () => ({ admit: () => { throw new Error('disposed') } }),
     getConnectionSeen: () => false,
     guard: () => true,
     respond
@@ -181,7 +181,7 @@ test('a Connection that throws is not a Connection that permits', () => {
   const seen = []
   const res = fakeRes()
   const authorize = createBrowserAuthorizer({
-    getConnection: () => ({ requestRejection: () => { throw new Error('disposed') } }),
+    getConnection: () => ({ admit: () => { throw new Error('disposed') } }),
     getConnectionSeen: () => true,
     guard: (req) => { seen.push(req); return true }
   })
@@ -195,7 +195,7 @@ test('a Connection rejection code is final, and only 401 reads as unauthorized',
   for (const [code, expected] of [[401, 'unauthorized'], [403, 'forbidden']]) {
     const res = fakeRes()
     const authorize = createBrowserAuthorizer({
-      getConnection: () => ({ requestRejection: () => code }),
+      getConnection: () => ({ admit: () => ({ rejection: code }) }),
       getConnectionSeen: () => true,
       guard: () => true
     })
@@ -205,7 +205,7 @@ test('a Connection rejection code is final, and only 401 reads as unauthorized',
   }
   const ok = fakeRes()
   const authorize = createBrowserAuthorizer({
-    getConnection: () => ({ requestRejection: () => undefined }),
+    getConnection: () => ({ admit: () => ({ peer: { signal: new AbortController().signal } }) }),
     getConnectionSeen: () => false,
     guard: () => false
   })
