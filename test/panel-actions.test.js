@@ -267,7 +267,7 @@ const LIST_FULL = {
     port: 3080, managed: true, current: true, ui: true, rowKey: 'local:3080',
     pid: 1959, startedAt: Date.now() - 45 * 60 * 1000,
     rss: Math.round(1.06 * 1024 * 1024 * 1024),
-    version: '0.13.1', sessions: 7
+    version: '0.15.0', sessions: 7, activeJobs: 2
   }]
 }
 
@@ -280,7 +280,7 @@ test('the status row shows every field in both its text and its tooltip', async 
   assert.equal(line.props.title, rendered, 'the tooltip carries the whole status string')
   // 逐个字段断言：只匹配 pid 会让「其余字段都不渲染」也通过测试。
   for (const expected of [
-    /pid 1959/, /up \d+m/, /1\.06 GB/, /v0\.13\.1/, /7 sessions/, /this panel/
+    /pid 1959/, /up \d+m/, /1\.06 GB/, /v0\.15\.0/, /7 sessions/, /2 background jobs/, /this panel/
   ]) {
     assert.match(rendered, expected, 'the rendered line must keep ' + expected)
     assert.match(line.props.title, expected, 'the tooltip must keep ' + expected)
@@ -296,23 +296,29 @@ test('the row renders host, manager and launch CLI versions and their skew badge
   const { panel } = panelWithFetch({
     list: {
       ok: true,
-      selfVersion: '0.14.0',
-      selfManagerVersion: '0.14.0',
-      selfHostVersion: '0.3.0-rc.5',
-      selfLauncherVersion: '0.3.0-rc.5',
-      startupCli: { kind: 'node-bin', path: '/opt/dsh/lib/bin.js', version: '0.3.0-rc.5' },
+      selfVersion: '0.15.0',
+      selfManagerVersion: '0.15.0',
+      selfHostVersion: '0.4.0-rc.1',
+      selfLauncherVersion: '0.4.0-rc.1',
+      startupCli: { kind: 'node-bin', path: '/opt/dsh/lib/bin.js', version: '0.4.0-rc.1' },
       items: [
         {
           port: 3080, managed: true, current: true, ui: true, rowKey: 'local:3080',
-          pid: 1, startedAt: 0, version: '0.14.0', managerVersion: '0.14.0',
-          hostVersion: '0.3.0-rc.5', launcherVersion: '0.3.0-rc.5',
+          pid: 1, startedAt: 0, version: '0.15.0', managerVersion: '0.15.0',
+          hostVersion: '0.4.0-rc.1', launcherVersion: '0.4.0-rc.1',
           launcherKind: 'node-bin', launcher: 'web', runtime: 'node'
         },
         {
           port: 3081, managed: true, current: false, ui: true, rowKey: 'local:3081',
-          pid: 2, startedAt: 0, version: '0.13.1', managerVersion: '0.13.1',
-          hostVersion: '0.3.0-rc.4', launcherVersion: '0.3.0-rc.4',
+          pid: 2, startedAt: 0, version: '0.14.0', managerVersion: '0.14.0',
+          hostVersion: '0.4.0-rc.1', launcherVersion: '0.4.0-rc.1',
           launcherKind: 'cli', launcher: 'desktop', runtime: 'desktop'
+        },
+        {
+          port: 3082, managed: true, current: false, ui: true, rowKey: 'local:3082',
+          pid: 3, startedAt: 0, version: '0.15.0', managerVersion: '0.15.0',
+          hostVersion: '0.4.0-rc.2', launcherVersion: '0.4.0-rc.1',
+          launcherKind: 'cli', launcher: 'web', runtime: 'node'
         }
       ]
     }
@@ -320,15 +326,17 @@ test('the row renders host, manager and launch CLI versions and their skew badge
   await panel.flush()
   const tree = panel.renderTree()
   const lines = findAll(tree, (n) => n.props.className === 'dshim-line2')
-  assert.equal(lines.length, 2)
-  assert.match(textOf(lines[0]), /DSH v0\.3\.0-rc\.5 · mgr v0\.14\.0 · cli v0\.3\.0-rc\.5/)
-  assert.match(textOf(lines[1]), /DSH v0\.3\.0-rc\.4 · mgr v0\.13\.1 · cli v0\.3\.0-rc\.4/)
+  assert.equal(lines.length, 3)
+  assert.match(textOf(lines[0]), /DSH v0\.4\.0-rc\.1 · mgr v0\.15\.0 · cli v0\.4\.0-rc\.1/)
+  assert.match(textOf(lines[1]), /DSH v0\.4\.0-rc\.1 · mgr v0\.14\.0 · cli v0\.4\.0-rc\.1/)
+  assert.match(textOf(lines[2]), /DSH v0\.4\.0-rc\.2 · mgr v0\.15\.0 · cli v0\.4\.0-rc\.1/)
   const managerSkew = findAll(tree, (n) => n.props.className === 'dshim-badge dshim-badge-old')
   assert.equal(managerSkew.length, 1)
-  assert.match(managerSkew[0].props.title, /manager v0\.13\.1.*panel runs v0\.14\.0/)
+  assert.match(managerSkew[0].props.title, /manager v0\.14\.0.*panel runs v0\.15\.0/)
   const hostSkew = findAll(tree, (n) => n.props.className === 'dshim-badge dshim-badge-host')
-  assert.equal(hostSkew.length, 1)
-  assert.match(hostSkew[0].props.title, /DSH v0\.3\.0-rc\.4.*v0\.3\.0-rc\.5/)
+  assert.equal(hostSkew.length, 2, 'one DSH host skew and one launcher/DSH skew')
+  assert.ok(hostSkew.some((badge) => /DSH v0\.4\.0-rc\.2.*v0\.4\.0-rc\.1/.test(badge.props.title)))
+  assert.ok(hostSkew.some((badge) => /CLI v0\.4\.0-rc\.1.*v0\.4\.0-rc\.2/.test(badge.props.title)))
 })
 
 test('the panel closes on Escape', async () => {
@@ -494,6 +502,54 @@ test('the stop button arms in a warning state and only stops on the second click
   armed.props.onClick({ stopPropagation() {} })
   await panel.flush()
   assert.equal(calls.filter((c) => /action=stop/.test(c.url)).length, 1, 'the second click performs the stop')
+})
+
+test('the stop confirmation warns about live sessions and background jobs', async () => {
+  const list = {
+    ok: true,
+    selfVersion: '0.15.0',
+    items: [{
+      port: 3080, managed: true, current: false, ui: true, rowKey: 'local:3080',
+      pid: 1, startedAt: 0, sessions: 3, activeJobs: 2
+    }]
+  }
+  const { panel } = panelWithFetch({ list })
+  await panel.flush()
+  assert.equal(findAll(panel.renderTree(), (n) => n.props.className === 'dshim-stopwarn').length, 0,
+    'the warning appears only after the first click arms the stop')
+  buttonByText(panel.renderTree(), /Stop/).props.onClick({ stopPropagation() {} })
+  await panel.flush()
+  const warning = findAll(panel.renderTree(), (n) => n.props.className === 'dshim-stopwarn')[0]
+  assert.ok(warning, 'the armed stop must carry the activity warning')
+  assert.match(textOf(warning), /3 live sessions, 2 background jobs/)
+})
+
+test('stop-all warns about the active work it will interrupt before the second click', async () => {
+  const list = {
+    ok: true,
+    selfVersion: '0.15.0',
+    items: [
+      { port: 3080, managed: true, current: false, ui: true, rowKey: 'local:3080', sessions: 2, activeJobs: 1 },
+      { port: 3081, managed: true, current: false, ui: true, rowKey: 'local:3081', sessions: 1, activeJobs: 2 },
+      {
+        port: 3082, managed: true, current: false, ui: true, rowKey: 'local:3082',
+        runtime: 'desktop', sessions: 5, activeJobs: 4
+      }
+    ]
+  }
+  const { panel, calls } = panelWithFetch({ list })
+  await panel.flush()
+  buttonByText(panel.renderTree(), /^Stop all$/).props.onClick()
+  await panel.flush()
+  const warning = findAll(panel.renderTree(), (n) => n.props.className === 'dshim-note dshim-stopwarn')[0]
+  assert.ok(warning, 'the armed batch stop must warn before stopping')
+  assert.match(textOf(warning), /3 live sessions, 3 background jobs/,
+    'desktop activity is excluded because stop-all never stops that host')
+  assert.equal(calls.filter((c) => /action=stop-all/.test(c.url)).length, 0,
+    'the first click only arms the confirmation')
+  buttonByText(panel.renderTree(), /Confirm stop all/).props.onClick()
+  await panel.flush()
+  assert.equal(calls.filter((c) => /action=stop-all/.test(c.url)).length, 1)
 })
 
 // 诊断面是抽屉里的第三个标签。它读的是本机共享文件，因此必须带上该实例的 pid——

@@ -3,6 +3,22 @@
 Release notes are generated from the matching version section; newest first.
 For Chinese, see [CHANGELOG.md](CHANGELOG.md).
 
+## 0.15.0 - 2026-12-27
+
+### Added
+
+- Instance rows and agent tools show the background-job count, and the panel warns about live sessions and background jobs before confirming a stop or stop-all.
+- Instance rows add a skew badge between the launching CLI and the actual DSH host, alongside the existing manager, DSH host, and desktop-host/launch-CLI hints.
+
+### Changed
+
+- Raise the minimum supported DSH to `>=0.4.0-rc.1`, migrate authentication injection to `connection:authentication`, and use `std:timer`.
+- Track async probes, launch confirmation, restarts, and fleet queries with Cordis Fiber `signal`/`task` so plugin unload aborts waits and releases routes and query tasks.
+
+### Maintenance
+
+- Sync all shared fragments from `dsh-mini-utility-dock` 0.9.0 and pin that version, with DSH 0.4 compatibility and stop-all regression coverage.
+
 ## 0.14.0 - 2026-12-27
 
 ### Added

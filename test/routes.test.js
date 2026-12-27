@@ -29,11 +29,22 @@ const LINK_PATH = '/dsh-instance-manager/link'
 
 // `config` 是 profile 条目作为第二个参数交给 apply() 的内容（0.1.7-rc.1 及以后）；
 // 保持 undefined 可复现更早的版本，那里这些值只有设置服务一个来源。
-const mount = ({ upgradeSupport = true, connection, config, port, tools, hostHome, sessions, sessionTitle } = {}) => {
+const mount = ({ upgradeSupport = true, connection, config, port, tools, jobs, timer, hostHome, sessions, sessionTitle } = {}) => {
   const routes = []
   const upgrades = []
   const getCalls = []
+  const injected = []
   const listeners = new Map()
+  const controller = new AbortController()
+  const tasks = new Set()
+  const fiber = {
+    signal: controller.signal,
+    task(callback) {
+      const promise = Promise.resolve(callback()).finally(() => tasks.delete(promise))
+      tasks.add(promise)
+      return promise
+    }
+  }
   const webServer = {
     // 默认 undefined：registryFile() 返回 null，apply 因此不碰任何文件。需要服务
     // 端口身份的测试——自停止分支，以及门控它的同源 Origin 检查——会显式给出。
@@ -58,6 +69,8 @@ const mount = ({ upgradeSupport = true, connection, config, port, tools, hostHom
       // 仅在需要时提供：没有它时 agent 工具行保持未挂载，下面固定的服务查找次数
       // 维持原有形状。
       if (name === 'tools') return tools
+      if (name === 'jobs') return jobs
+      if (name === 'std:timer') return timer
       // 会话摘要的两个可选服务：没有它们时宿主走降级路径，正是会话增补要守住的那条。
       if (name === 'sessions') return sessions
       if (name === 'sessionTitle') return sessionTitle
@@ -78,15 +91,18 @@ const mount = ({ upgradeSupport = true, connection, config, port, tools, hostHom
       return () => { listeners.get(event).delete(fn) }
     },
     inject: (names, fn) => {
-      if (!connection || !names.includes('connection') || !names.includes('connection.authentication')) return
+      injected.push(Array.from(names))
+      if (!connection || !names.includes('connection') || !names.includes('connection:authentication')) return
       fn({
         connection,
+        'connection:authentication': {},
         on: (event, cb) => {
           if (event === 'dispose') disposers.push(cb)
           return () => {}
         }
       })
-    }
+    },
+    fiber
   }
   plugin.apply(ctx, config)
   const emit = (event, ...args) => {
@@ -96,8 +112,14 @@ const mount = ({ upgradeSupport = true, connection, config, port, tools, hostHom
     routes,
     upgrades,
     getCalls,
+    injected,
     emit,
-    dispose: () => { disposers.reverse().forEach((d) => d()) }
+    abort: () => controller.abort(),
+    tasks: () => tasks.size,
+    dispose: () => {
+      controller.abort()
+      disposers.reverse().forEach((d) => d())
+    }
   }
 }
 
@@ -155,7 +177,7 @@ test('host registers the JSON api and the SSE stream, and nothing else', () => {
   }
 })
 
-// DSH 0.3 的 webServer.register 默认 auth:'required'，会在处理器之前拒绝没有
+// DSH 0.4 的 webServer.register 默认 auth:'required'，会在处理器之前拒绝没有
 // cookie 的请求。原本依赖严格回环守卫的私有探测动作必须显式声明 anonymous，
 // 其余动作继续要求 Connection 认证；处理器里的守卫仍是最终边界。
 test('only the private loopback probe actions declare anonymous route auth', () => {
@@ -190,6 +212,17 @@ test('the fleet link upgrade declares anonymous auth because it verifies its own
     const link = upgrades.find((r) => r.path === LINK_PATH)
     assert.ok(link)
     assert.equal(link.auth, 'anonymous')
+  } finally {
+    dispose()
+  }
+})
+
+test('DSH 0.4 authentication is injected through connection:authentication', () => {
+  const { injected, dispose } = mount()
+  try {
+    assert.ok(injected.some((names) => names.length === 2 &&
+      names[0] === 'connection' && names[1] === 'connection:authentication'))
+    assert.equal(injected.some((names) => names.includes('connection.authentication')), false)
   } finally {
     dispose()
   }
@@ -286,6 +319,76 @@ test('disposal releases every route, upgrade included', () => {
   assert.equal(upgrades.length, 0)
 })
 
+test('stop-self schedules its fallback exit through DSH 0.4 std:timer', async () => {
+  await withTempHome(async () => {
+    let scheduled = null
+    const timer = {
+      timeout(callback, delay) {
+        scheduled = { callback, delay }
+        return () => {}
+      }
+    }
+    const { routes, getCalls, dispose } = mount({ timer, port: 3080 })
+    try {
+      const route = routes.find((r) => r.path === API_PATH)
+      let body = ''
+      await route.handler({
+        url: API_PATH + '?action=stop-self',
+        method: 'POST',
+        headers: { host: '127.0.0.1' },
+        socket: { remoteAddress: '127.0.0.1' }
+      }, { writeHead() {}, end(chunk) { body = chunk || '' } })
+      assert.equal(JSON.parse(body).ok, true)
+      assert.ok(getCalls.includes('std:timer'), 'the 0.4 timer service name is used')
+      assert.equal(getCalls.includes('timer'), false, 'the old timer service name is gone')
+      assert.ok(scheduled, 'the exit fallback is scheduled')
+      assert.equal(scheduled.delay, 300)
+    } finally {
+      dispose()
+    }
+  })
+})
+
+test('unloading aborts an in-flight discovery probe and releases the fiber task', async () => {
+  const http = await import('node:http')
+  let requests = 0
+  const server = http.createServer(() => { requests += 1 })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  const mounted = mount({
+    config: { startup: { portRange: String(port) } },
+    port: 3600
+  })
+  try {
+    const route = mounted.routes.find((r) => r.path === API_PATH)
+    let status = 0
+    let body = ''
+    const pending = route.handler({
+      url: API_PATH + '?action=list',
+      method: 'GET',
+      headers: { host: '127.0.0.1' },
+      socket: { remoteAddress: '127.0.0.1' }
+    }, {
+      writeHead(code) { status = code },
+      end(chunk) { body = chunk || '' }
+    })
+    const deadline = Date.now() + 1000
+    while (requests === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(requests > 0, 'the hanging target was reached before unload')
+    const started = Date.now()
+    mounted.abort()
+    await pending
+    assert.ok(Date.now() - started < 1000, 'aborting the fiber settles the probe promptly')
+    assert.equal(status, 200)
+    assert.deepEqual(JSON.parse(body).items, [])
+    assert.equal(mounted.tasks(), 0, 'the tracked fiber task has settled')
+  } finally {
+    mounted.dispose()
+    try { server.closeAllConnections() } catch (e) { }
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
 test('the optional tools service is re-resolved when it appears after apply', () => {
   // loader 行按服务可用性激活，而不是按行顺序，因此 apply 时只调用一次
   // ctx.get('tools')，只要服务后来才挂载就会静默失去 agent 工具。本行也不能 inject
@@ -363,8 +466,8 @@ const callApi = async (query, method = 'GET') => {
 
 // 完全控制请求：伪造非回环 socket 对端、设置 bearer，或彻底去掉 socket，以驱动信任
 // 边界的各道关卡。
-const callApiFull = async ({ query, method = 'GET', host = '127.0.0.1', remoteAddress, headers = {}, connection, config, port, sessions, sessionTitle }) => {
-  const { routes, dispose } = mount({ connection, config, port, sessions, sessionTitle })
+const callApiFull = async ({ query, method = 'GET', host = '127.0.0.1', remoteAddress, headers = {}, connection, config, port, jobs, sessions, sessionTitle }) => {
+  const { routes, dispose } = mount({ connection, config, port, jobs, sessions, sessionTitle })
   try {
     const route = routes.find((r) => r.path === API_PATH)
     let status = 0
@@ -804,6 +907,92 @@ test('a node host skips the desktop row too, and still stops itself', async () =
   })
 })
 
+test('action=stop-all forwards to every managed node target and reports acknowledged stops', async () => {
+  await withTempHome(async ({ exits }) => {
+    await withFakeTarget({
+      self: (port) => ({ ok: true, pid: 101, port, runtime: 'node' }),
+      ack: { ok: true }
+    }, async (first) => {
+      await withFakeTarget({
+        self: (port) => ({ ok: true, pid: 102, port, runtime: 'node' }),
+        ack: { ok: false }
+      }, async (second) => {
+        const r = await callApiFull({
+          query: 'action=stop-all',
+          method: 'POST',
+          remoteAddress: '127.0.0.1',
+          config: { startup: { portRange: first.port + ',' + second.port } },
+          port: 3600
+        })
+        assert.equal(r.status, 200)
+        assert.equal(r.json.ok, true)
+        assert.equal(r.json.stoppedRemote, 1, 'only the target that acknowledged is counted')
+        assert.equal(r.json.stoppedSelf, true)
+        assert.equal(first.seen.filter((u) => u.includes('stop-self')).length, 1)
+        assert.equal(second.seen.filter((u) => u.includes('stop-self')).length, 1,
+          'a silent target still receives the batch stop request')
+        assert.deepEqual(exits, [0], 'the node host still schedules its own exit')
+      })
+    })
+  })
+})
+
+test('action=stop-all aborts cleanly during plugin unload and never schedules self-exit', async () => {
+  const http = await import('node:http')
+  let stopRequests = 0
+  const server = http.createServer((req, res) => {
+    const url = String(req.url)
+    if (url.includes('action=self')) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, pid: 7, port: server.address().port, runtime: 'node' }))
+      return
+    }
+    if (url.includes('action=stop-self')) {
+      stopRequests += 1
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end('{}')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  try {
+    await withTempHome(async ({ exits }) => {
+      const mounted = mount({
+        config: { startup: { portRange: String(port) } },
+        port: 3600
+      })
+      try {
+        const route = mounted.routes.find((r) => r.path === API_PATH)
+        let status = 0
+        let body = ''
+        const pending = route.handler({
+          url: API_PATH + '?action=stop-all',
+          method: 'POST',
+          headers: { host: '127.0.0.1' },
+          socket: { remoteAddress: '127.0.0.1' }
+        }, {
+          writeHead(code) { status = code },
+          end(chunk) { body = chunk || '' }
+        })
+        const deadline = Date.now() + 1000
+        while (stopRequests === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+        assert.equal(stopRequests, 1, 'the batch stop reached its target before unload')
+        mounted.abort()
+        await pending
+        assert.equal(status, 503)
+        assert.equal(JSON.parse(body).code, 'shutting_down')
+        assert.deepEqual(exits, [], 'an unloading host never schedules its own exit')
+      } finally {
+        mounted.dispose()
+      }
+    })
+  } finally {
+    try { server.closeAllConnections() } catch (e) { }
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
 test('the agent stop tool refuses a desktop target and never forwards it', async () => {
   await withTempHome(async ({ home }) => {
     stubToolsResolution(home)
@@ -1013,9 +1202,9 @@ test('action=list carries the three versions on managed rows', async () => {
   await withTempHome(async () => {
     const r = await withFakeTarget({
       self: (port) => ({
-        ok: true, pid: 4242, port, startedAt: 1, sessions: 2, rss: 1024,
-        version: '0.14.0', managerVersion: '0.14.0', hostVersion: '0.3.0-rc.4',
-        launcherVersion: '0.3.0-rc.4', launcherKind: 'node-bin', launcher: 'web',
+        ok: true, pid: 4242, port, startedAt: 1, sessions: 2, activeJobs: 3, rss: 1024,
+        version: '0.15.0', managerVersion: '0.15.0', hostVersion: '0.4.0-rc.1',
+        launcherVersion: '0.4.0-rc.1', launcherKind: 'node-bin', launcher: 'web',
         parentPid: 77, runtime: 'node'
       })
     }, ({ port }) => callApiFull({
@@ -1029,14 +1218,15 @@ test('action=list carries the three versions on managed rows', async () => {
     assert.ok(row, 'the fake target is listed')
     assert.equal(row.managed, true)
     assert.equal(row.current, false)
-    assert.equal(row.managerVersion, '0.14.0')
-    assert.equal(row.hostVersion, '0.3.0-rc.4')
-    assert.equal(row.launcherVersion, '0.3.0-rc.4')
+    assert.equal(row.activeJobs, 3)
+    assert.equal(row.managerVersion, '0.15.0')
+    assert.equal(row.hostVersion, '0.4.0-rc.1')
+    assert.equal(row.launcherVersion, '0.4.0-rc.1')
     assert.equal(row.launcherKind, 'node-bin')
     assert.equal(row.launcher, 'web')
     assert.equal(row.parentPid, 77)
-    assert.equal(r.json.selfVersion, '0.14.0')
-    assert.equal(r.json.selfManagerVersion, '0.14.0')
+    assert.equal(r.json.selfVersion, '0.15.0')
+    assert.equal(r.json.selfManagerVersion, '0.15.0')
     assert.ok('selfHostVersion' in r.json)
     assert.ok('selfLauncherVersion' in r.json)
     assert.ok('startupCli' in r.json)
@@ -1045,19 +1235,46 @@ test('action=list carries the three versions on managed rows', async () => {
 
 test('action=self reports manager, host and launcher versions for loopback probes', async () => {
   const saved = process.env.DSHIM_LAUNCHER_VERSION
-  process.env.DSHIM_LAUNCHER_VERSION = '0.3.0-rc.4'
+  process.env.DSHIM_LAUNCHER_VERSION = '0.4.0-rc.1'
   try {
     const r = await callApi('action=self')
     assert.equal(r.status, 200)
     assert.equal(r.json.pid, process.pid)
-    assert.equal(r.json.version, '0.14.0')
-    assert.equal(r.json.managerVersion, '0.14.0')
+    assert.equal(r.json.version, '0.15.0')
+    assert.equal(r.json.managerVersion, '0.15.0')
     assert.ok('hostVersion' in r.json)
-    assert.equal(r.json.launcherVersion, '0.3.0-rc.4')
+    assert.equal(r.json.launcherVersion, '0.4.0-rc.1')
   } finally {
     if (saved === undefined) delete process.env.DSHIM_LAUNCHER_VERSION
     else process.env.DSHIM_LAUNCHER_VERSION = saved
   }
+})
+
+test('action=self counts running unowned and session background jobs', async () => {
+  const unowned = [
+    { id: 'u-run', status: 'running' },
+    { id: 'u-stop', status: 'stopping' },
+    { id: 'u-attached', status: 'running', attached: true },
+    { id: 'u-done', status: 'completed' }
+  ]
+  const owned = {
+    s1: [
+      { id: 'u-run', status: 'running' },
+      { id: 's1-run', status: 'running' }
+    ],
+    s2: [
+      { id: 's2-stop', status: 'stopping' },
+      { id: 's2-attached', status: 'running', attached: true }
+    ]
+  }
+  const r = await callApiFull({
+    query: 'action=self',
+    remoteAddress: '127.0.0.1',
+    sessions: { list: () => [{ id: 's1' }, { id: 's2' }] },
+    jobs: { list: (caller) => unowned.concat(owned[caller] || []) }
+  })
+  assert.equal(r.status, 200)
+  assert.equal(r.json.activeJobs, 4, 'unowned and owned live jobs are unioned by id; attached and finished jobs are excluded')
 })
 
 test('action=restart refuses a desktop target without forwarding anything', async () => {

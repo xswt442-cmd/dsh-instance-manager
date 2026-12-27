@@ -6,7 +6,7 @@
 [![DSH](https://img.shields.io/static/v1?label=DSH&message=plugin&color=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
 [![npm](https://img.shields.io/npm/v/dsh-instance-manager?label=npm&color=4d6bfe)](https://www.npmjs.com/package/dsh-instance-manager)
 [![release](https://img.shields.io/github/v/release/xswt442-cmd/dsh-instance-manager?label=release&color=16a3a3)](https://github.com/xswt442-cmd/dsh-instance-manager/releases)
-[![DSH](https://img.shields.io/static/v1?label=DSH&message=%3E%3D0.3.0-rc.1&color=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/static/v1?label=DSH&message=%3E%3D0.4.0-rc.1&color=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
 [![node](https://img.shields.io/static/v1?label=node&message=%3E%3D20&color=339933&logo=node.js&logoColor=white)](https://nodejs.org)
 [![downloads](https://img.shields.io/npm/d18m/dsh-instance-manager?label=downloads&logo=npm&color=cb3837)](https://www.npmjs.com/package/dsh-instance-manager)
 [![license](https://img.shields.io/badge/license-MIT-22c55e.svg)](./LICENSE)
@@ -17,10 +17,10 @@ The entry point is the menu icon at the bottom-left of the work area, right of t
 
 ## Features
 
-- One row per instance: port, PID, uptime, session count, resident memory and three versions (DSH host, manager, launch CLI); the current instance sorts first and the rest follow by ascending port. A manager, DSH host, or desktop-host/launch-CLI mismatch adds the matching skew badge to the row.
+- One row per instance: port, PID, uptime, session count, background-job count, resident memory and three versions (DSH host, manager, launch CLI); the current instance sorts first and the rest follow by ascending port. A manager, DSH host, launch-CLI/DSH-host, or desktop-host/launch-CLI mismatch adds the matching skew badge to the row.
 - Start a new instance: an empty port takes the first free port of the start range, and a named port already in use is reported instead of moving to another port. When tmux or screen is detected, the start runs `dsh web` inside a persistent session, so the instance does not leave with the panel host.
 - Open an instance: a row's `:port` navigates to that instance's UI, and the launch token is read by the host at that moment, so it enters neither the panel state nor the link.
-- Stop one, the current, or all local instances; remote rows are read-only and never part of stop-all.
+- Stop one, the current, or all local instances; remote rows are read-only and never part of stop-all. Before a stop is confirmed, the panel warns about live sessions and background jobs that will be interrupted.
 - Restart in place: restart another local instance **on the same port** without a manual stop + start.
 - Restart the current instance: when tmux or screen is detected, a replacement starts on a new port, the browser is sent to its token URL once it is ready, and the old instance exits afterwards.
 - Startup and restart diagnostics: results report the launch announcement, auth handoff, exit code and failure stage; a missing or invalid announcement and a failed 303 handoff each have a stable classification, and no reply carries a token or full entry URL.
@@ -114,9 +114,10 @@ The heartbeat file `<home>/run/instances/<port>.json` records this plugin's inst
 - `managerVersion`: the `dsh-instance-manager` version managing this instance. When a legacy instance reports only `version`, readers use it as the manager version.
 - `hostVersion`: the running DSH host version, read from `pluginPackages` (`@deepseek-ai/dsh-app-boot` or `@deepseek-ai/dsh`) first, falling back to the entry script's version only when that script is `bin.js`; omitted when it cannot be determined reliably.
 - `launcherVersion` and `launcherKind`: the version and kind (`cli` or `node-bin`) of the CLI or `bin.js` that actually launched this instance.
+- `activeJobs`: the number of running or stopping background jobs in this instance, including unowned jobs and excluding attached foreground jobs.
 - `launcher`: the host kind that started this instance, `desktop` or `web`, and `parentPid`: the pid of the host that spawned it. A patched host injects both, and they are `null` when unavailable; both now travel with `action=self`, instance listings, agent tool rows and the panel drawer.
 - `startupCli`: the current launcher's path, kind and version at the top level of `action=list`; the panel uses it to flag the desktop-host/launch-CLI version difference for new instances.
-- The three skew hints cover a mixed manager version, a mixed DSH host version, and the current desktop instance's host version versus the `startupCli` version.
+- The four skew hints cover a mixed manager version, a mixed DSH host version, the launching CLI versus the actual DSH host, and the current desktop instance's host version versus the `startupCli` version.
 - A row this plugin reports without a `runtime` is read as `node`; a row found only by a port probe carries no such field.
 - `name` is the listing process's own executable name, identical on every row of one listing and never the listed instance's identity; the instance identity is read from `runtime`, `pid` and `version`.
 
@@ -131,7 +132,7 @@ The heartbeat file `<home>/run/instances/<port>.json` records this plugin's inst
 - The event stream and every JSON reply carry `cache-control: no-store`.
 - An unexpected failure answers a fixed `code` only, and the exception text goes to the host log rather than the response.
 - The fleet token has no action-level scopes: a holder can start or stop local instances and read session information, so grant it only to trusted devices.
-- On a host that mounts Connection, browser APIs and event streams reuse its signed cookie; admission is decided by Connection's Host/Origin check and that cookie, and this plugin's own guard does not take part. DSH 0.3's `webServer.register` requires authentication by default, so only the private loopback probe actions (`self`, `probe-sessions`, `stop-self`, `diagnostics`) that previously relied on the strict loopback guard declare `auth: 'anonymous'`; every other action still requires Connection authentication, and the fleet link checks its own bearer inside its handler.
+- On a host that mounts Connection, browser APIs and event streams reuse its signed cookie; admission is decided by Connection's Host/Origin check and that cookie, this plugin injects authentication through `connection:authentication`, and its own guard does not take part. DSH 0.4's `webServer.register` requires authentication by default, so only the private loopback probe actions (`self`, `probe-sessions`, `stop-self`, `diagnostics`) that previously relied on the strict loopback guard declare `auth: 'anonymous'`; every other action still requires Connection authentication, and the fleet link checks its own bearer inside its handler.
 - Instance confirmation and forwarding use strict loopback probe actions only, and SSE is local-only.
 - Every accepted mutation writes one line to `<home>/launcher/logs/dshim-requests.log`, recording the peer address, the admission path, the request's `Host`/`Origin`/`Referer`/`User-Agent`, the target port, and the result.
 - `dshim-selfexit.log` records only the trigger; cookies and Authorization are never read and never written.

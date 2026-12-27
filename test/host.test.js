@@ -204,7 +204,7 @@ test('resolveHostVersion uses PluginPackages first and only trusts a bin.js fall
   }), null)
 })
 
-test('parseLaunchAnnouncement reads the last DSH 0.3 startup URL for the target port', () => {
+test('parseLaunchAnnouncement reads the last DSH 0.4 startup URL for the target port', () => {
   assert.deepEqual(parseLaunchAnnouncement([
     'booting',
     'dsh web: http://127.0.0.1:3080/?token=old',
@@ -760,6 +760,21 @@ test('awaitPortFree answers false when the port is never released', async () => 
   assert.ok(probes >= 2 && slept >= 1, '它确实轮询过，而不是一次就放弃')
 })
 
+test('awaitPortFree stops immediately when the fiber signal aborts', async () => {
+  const controller = new AbortController()
+  let probes = 0
+  const pending = awaitPortFree({
+    port: 3080,
+    available: async () => { probes += 1; return false },
+    timeoutMs: 10_000,
+    sleep: () => new Promise(() => {}),
+    signal: controller.signal
+  })
+  controller.abort()
+  assert.equal(await pending, false)
+  assert.equal(probes, 1, 'the loop does not wait or probe again after abort')
+})
+
 // ---- 诊断记录的实例归属 --------------------------------------------------
 //
 // 三份诊断文件由本机所有实例共用，筛选必须在共享的行里挑出属于某个实例的那些。
@@ -855,6 +870,22 @@ test('awaitChild returns empty (not died) when the confirm window just closes', 
   const child = fakeChild()
   const pending = awaitChild({ child, confirmMs: 0, sleep: noSleep, probe: async () => false })
   assert.deepEqual(await pending, {})
+})
+
+test('awaitChild stops waiting when the fiber signal aborts', async () => {
+  const controller = new AbortController()
+  let probes = 0
+  const child = fakeChild()
+  const pending = awaitChild({
+    child,
+    confirmMs: 10_000,
+    sleep: noSleep,
+    probe: async () => { probes += 1; return false },
+    signal: controller.signal
+  })
+  controller.abort()
+  assert.deepEqual(await pending, { aborted: true })
+  assert.equal(probes, 0, 'an aborted confirmation never probes the target')
 })
 
 test('awaitChild stops probing once the race has a verdict', async () => {

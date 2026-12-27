@@ -35,6 +35,19 @@ test('only the excluded port being free still answers 0 rather than reusing it',
   assert.equal(port, 0, 're-picking the port that just failed is the loop this guards')
 })
 
+test('the picker returns 0 without probing when the fiber signal is already aborted', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  let probes = 0
+  const port = await pickStartPort({
+    range,
+    available: async () => { probes += 1; return true },
+    signal: controller.signal
+  })
+  assert.equal(port, 0)
+  assert.equal(probes, 0)
+})
+
 // ---- START 可以派生几次 ----------------------------------------------------
 //
 // 重试只保护一种情况（子进程在自动选取的端口上退出），绝不能演变成比它修复的问题更
@@ -86,4 +99,17 @@ test('a second failure reports both attempts', async () => {
   assert.match(r.error, /first died/)
   assert.match(r.error, /second died/, '第二次尝试的原因也要上报')
   assert.match(r.error, /重试仍失败/)
+})
+
+test('an aborted first attempt is never retried', async () => {
+  const controller = new AbortController()
+  const seen = []
+  const launch = async (options) => {
+    seen.push(options)
+    controller.abort()
+    return { ok: false, code: 'start_failed', port: 3081, error: 'child exited' }
+  }
+  const r = await startOnceOrRetry(launch, { browserHandoff: true, signal: controller.signal })
+  assert.equal(r.ok, false)
+  assert.equal(seen.length, 1, 'unload must not spawn a second instance')
 })

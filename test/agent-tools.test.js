@@ -86,14 +86,32 @@ test('instance_list renders a friendly empty fleet', async () => {
   assert.match(def.output.render({}, v)[0].text, /no dsh instances/)
 })
 
+test('instance_list carries active background jobs', async () => {
+  const { api } = makeApi({
+    listInstances: async () => ({
+      currentPort: 3080,
+      items: [{
+        port: 3080, pid: 111, managed: true, current: true,
+        url: 'http://127.0.0.1:3080/', sessions: 2, activeJobs: 3
+      }]
+    })
+  })
+  const def = buildAgentTools(identity, api).find((d) => d.name === 'instance_list')
+  const v = await def.execute({})
+  assert.equal(v.instances[0].activeJobs, 3)
+  const text = def.output.render({}, v)[0].text
+  assert.match(text, /2 sess \| 3 jobs/)
+  assert.match(text, /sessions \| jobs/)
+})
+
 test('instance_list carries the three versions and launcher identity, and prunes unknown shapes', async () => {
   const { api } = makeApi({
     listInstances: async () => ({
       currentPort: 3080,
       items: [{
         port: 3080, pid: 111, managed: true, current: true, url: 'http://127.0.0.1:3080/',
-        version: '0.14.0', managerVersion: '0.14.0', hostVersion: '0.3.0-rc.4',
-        launcherVersion: '0.3.0-rc.4', launcherKind: 'cli', launcher: 'desktop',
+        version: '0.15.0', managerVersion: '0.15.0', hostVersion: '0.4.0-rc.1',
+        launcherVersion: '0.4.0-rc.1', launcherKind: 'cli', launcher: 'desktop',
         parentPid: 900, runtime: 'desktop', sessions: 2
       }, {
         port: 3081, managed: true, current: false, url: 'http://127.0.0.1:3081/',
@@ -106,15 +124,15 @@ test('instance_list carries the three versions and launcher identity, and prunes
   const v = await def.execute({})
   assert.deepEqual(v.instances[0], {
     port: 3080, managed: true, current: true, url: 'http://127.0.0.1:3080/',
-    pid: 111, version: '0.14.0', managerVersion: '0.14.0', hostVersion: '0.3.0-rc.4',
-    launcherVersion: '0.3.0-rc.4', launcherKind: 'cli', launcher: 'desktop',
+    pid: 111, version: '0.15.0', managerVersion: '0.15.0', hostVersion: '0.4.0-rc.1',
+    launcherVersion: '0.4.0-rc.1', launcherKind: 'cli', launcher: 'desktop',
     parentPid: 900, runtime: 'desktop', sessions: 2
   })
   assert.deepEqual(v.instances[1], {
     port: 3081, managed: true, current: false, url: 'http://127.0.0.1:3081/'
   })
   const rendered = def.output.render({}, v)[0].text
-  assert.match(rendered, /dsh v0\.3\.0-rc\.4 \| mgr v0\.14\.0 \| cli v0\.3\.0-rc\.4 \| desktop/)
+  assert.match(rendered, /dsh v0\.4\.0-rc\.1 \| mgr v0\.15\.0 \| cli v0\.4\.0-rc\.1 \| desktop/)
   const rowDeclared = def.output.schema.properties.instances.items.properties
   assert.deepEqual(Object.keys(v.instances[0]).filter((k) => !(k in rowDeclared)), [])
 })

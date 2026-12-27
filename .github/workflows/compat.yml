@@ -83,17 +83,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-        # The supported floor is 0.3.0-rc.1 and the newest anchor is 0.3.0-rc.5.
-        # Nothing below 0.3.0-rc.1 is in this matrix, and nothing below it is
-        # declared either: `engines.dsh` and the `@deepseek-ai/dsh` peer both say
-        # `>=0.3.0-rc.1`, so the manifest and this job state one floor rather
-        # than a promise nobody executes.
+        # The supported floor is 0.4.0-rc.1. Nothing below it is in this matrix
+        # or declared in the manifest: `engines.dsh` and the `@deepseek-ai/dsh`
+        # peer both say `>=0.4.0-rc.1`, so this job states one floor rather than
+        # a promise nobody executes.
         #
-        # 0.3.0-rc.1 moves browser admission to `connection.admit` and makes
-        # `webServer.register` routes require authentication by default; this
-        # plugin declares `anonymous` only for the private loopback probe actions
-        # and the self-authenticated fleet link, and keeps its handler guards.
-        dsh-spec: ['@0.3.0-rc.1', '@0.3.0-rc.5']
+        # 0.4.0-rc.1 uses the colon-separated `connection:authentication` and
+        # `std:timer` service names, requires authentication on registered
+        # routes by default, and provides Fiber `signal`/`task`. This plugin
+        # declares `anonymous` only for the private loopback probe actions and
+        # the self-authenticated fleet link, and keeps its handler guards.
+        dsh-spec: ['@0.4.0-rc.1']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
